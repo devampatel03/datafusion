@@ -2916,73 +2916,50 @@ impl Display for SchemaDisplay<'_> {
             Expr::WindowFunction(window_fun) => {
                 let WindowFunction { fun, params } = window_fun.as_ref();
                 match fun {
+                    // For AggregateUDFs (e.g., FIRST_VALUE), the output is normalized by showing only the
+                    // function name, arguments, and optional null treatment.
                     WindowFunctionDefinition::AggregateUDF(fun) => {
-                        match fun.window_function_schema_name(params) {
-                            Ok(name) => {
-                                write!(f, "{name}")
-                            }
-                            Err(e) => {
-                                write!(
-                                    f,
-                                    "got error from window_function_schema_name {e}"
-                                )
-                            }
+                        let mut s = String::new();
+                        let arg_names = params
+                            .args
+                            .iter()
+                            .map(|arg| SchemaDisplay(arg).to_string())
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        write!(&mut s, "{}({})", fun.name(), arg_names)
+                            .map_err(|_| fmt::Error)?;
+                        if let Some(null_treatment) = params.null_treatment {
+                            write!(&mut s, " {null_treatment}")
+                                .map_err(|_| fmt::Error)?;
                         }
+                        write!(f, "{s}")
                     }
-                    _ => {
-                        let WindowFunctionParams {
-                            args,
-                            partition_by,
-                            order_by,
-                            window_frame,
-                            filter,
-                            null_treatment,
-                            distinct,
-                        } = params;
 
-                        // Write function name and open parenthesis
-                        write!(f, "{fun}(")?;
+                    // New logic for true window functions like RANK(), ROW_NUMBER();
+                    // the output is normalized by omitting structural clauses
+                    // while retaining ORDER BY to ensure column name uniqueness.
+                    WindowFunctionDefinition::WindowUDF(fun) => {
+                        let mut s = String::new();
+                        let arg_names = params
+                            .args
+                            .iter()
+                            .map(|arg| SchemaDisplay(arg).to_string())
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        write!(&mut s, "{}({})", fun.name(), arg_names)
+                            .map_err(|_| fmt::Error)?;
 
-                        // If DISTINCT, emit the keyword
-                        if *distinct {
-                            write!(f, "DISTINCT ")?;
+                        if !params.order_by.is_empty() {
+                            let order_by_names = params
+                                .order_by
+                                .iter()
+                                .map(|o| o.to_string())
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            write!(&mut s, " ORDER BY [{order_by_names}]")
+                                .map_err(|_| fmt::Error)?;
                         }
-
-                        // Write the comma‑separated argument list
-                        write!(
-                            f,
-                            "{}",
-                            schema_name_from_exprs_comma_separated_without_space(args)?
-                        )?;
-
-                        // **Close the argument parenthesis**
-                        write!(f, ")")?;
-
-                        if let Some(null_treatment) = null_treatment {
-                            write!(f, " {null_treatment}")?;
-                        }
-
-                        if let Some(filter) = filter {
-                            write!(f, " FILTER (WHERE {filter})")?;
-                        }
-
-                        if !partition_by.is_empty() {
-                            write!(
-                                f,
-                                " PARTITION BY [{}]",
-                                schema_name_from_exprs(partition_by)?
-                            )?;
-                        }
-
-                        if !order_by.is_empty() {
-                            write!(
-                                f,
-                                " ORDER BY [{}]",
-                                schema_name_from_sorts(order_by)?
-                            )?;
-                        };
-
-                        write!(f, " {window_frame}")
+                        write!(f, "{s}")
                     }
                 }
             }
@@ -3321,59 +3298,58 @@ impl Display for Expr {
             Expr::ScalarFunction(fun) => {
                 fmt_function(f, fun.name(), false, &fun.args, true)
             }
+
             Expr::WindowFunction(window_fun) => {
                 let WindowFunction { fun, params } = window_fun.as_ref();
                 match fun {
+                    // For AggregateUDFs (e.g., FIRST_VALUE), the output is normalized by showing only the
+                    // function name, arguments, and optional null treatment.
                     WindowFunctionDefinition::AggregateUDF(fun) => {
-                        match fun.window_function_display_name(params) {
-                            Ok(name) => {
-                                write!(f, "{name}")
-                            }
-                            Err(e) => {
-                                write!(
-                                    f,
-                                    "got error from window_function_display_name {e}"
-                                )
-                            }
+                        let mut s = String::new();
+                        let arg_names = params
+                            .args
+                            .iter()
+                            .map(|arg| arg.to_string())
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        write!(&mut s, "{}({})", fun.name(), arg_names)
+                            .map_err(|_| fmt::Error)?;
+                        if let Some(null_treatment) = params.null_treatment {
+                            write!(&mut s, " {null_treatment}")
+                                .map_err(|_| fmt::Error)?;
                         }
+                        write!(f, "{s}")
                     }
+
+                    // New logic for true window functions like RANK(), ROW_NUMBER();
+                    // the output is normalized by omitting structural clauses
+                    // while retaining ORDER BY to ensure column name uniqueness.
                     WindowFunctionDefinition::WindowUDF(fun) => {
-                        let WindowFunctionParams {
-                            args,
-                            partition_by,
-                            order_by,
-                            window_frame,
-                            filter,
-                            null_treatment,
-                            distinct,
-                        } = params;
+                        let mut s = String::new();
+                        let arg_names = params
+                            .args
+                            .iter()
+                            .map(|arg| arg.to_string())
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        write!(&mut s, "{}({})", fun.name(), arg_names)
+                            .map_err(|_| fmt::Error)?;
 
-                        fmt_function(f, &fun.to_string(), *distinct, args, true)?;
-
-                        if let Some(nt) = null_treatment {
-                            write!(f, "{nt}")?;
+                        if !params.order_by.is_empty() {
+                            let order_by_names = params
+                                .order_by
+                                .iter()
+                                .map(|o| o.to_string())
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            write!(&mut s, " ORDER BY [{order_by_names}]")
+                                .map_err(|_| fmt::Error)?;
                         }
-
-                        if let Some(fe) = filter {
-                            write!(f, " FILTER (WHERE {fe})")?;
-                        }
-
-                        if !partition_by.is_empty() {
-                            write!(f, " PARTITION BY [{}]", expr_vec_fmt!(partition_by))?;
-                        }
-                        if !order_by.is_empty() {
-                            write!(f, " ORDER BY [{}]", expr_vec_fmt!(order_by))?;
-                        }
-                        write!(
-                            f,
-                            " {} BETWEEN {} AND {}",
-                            window_frame.units,
-                            window_frame.start_bound,
-                            window_frame.end_bound
-                        )
+                        write!(f, "{s}")
                     }
                 }
             }
+
             Expr::AggregateFunction(AggregateFunction { func, params }) => {
                 match func.display_name(params) {
                     Ok(name) => {
